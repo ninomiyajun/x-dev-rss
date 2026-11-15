@@ -1,7 +1,7 @@
 # x-dev-rss
 
 X の公式アカウント @AnthropicAI のポストを取得し、まだ通知していない通常のポストを Slack の Incoming Webhook へ通知する
-コマンドラインのアプリです。1 回動いて終わります。Mac の launchd から日次で起動する使い方を想定しています（launchd の設定は未作成）。
+コマンドラインのアプリです。1 回動いて終わります。Mac の launchd から毎日決まった時刻に起動できます（下の「毎日の自動の実行」）。
 
 ```
 npm ci
@@ -38,5 +38,28 @@ node src/index.ts --try-translate [--claude <絶対パス>] < 本文のファイ
 - 通知するのは通常のポストだけです（返信・リポスト・引用は通知せず、通知済みとして記録します）。1 回に候補にするのは、
   アカウントあたり新しいほうから 20 件の通常のポストです。記録がまだ無いアカウントでは、最も新しい 1 件だけを通知します。
 
+## 毎日の自動の実行
+
+所有者の Mac の launchd（ログインした利用者の LaunchAgent）が、毎日決まった時刻にアプリを 1 回起動します。リポジトリは `~/Documents` などの
+macOS が保護する置き場の外（例: `~/src/x-dev-rss`）に置きます（launchd から起動した `/bin/bash` が保護された置き場を読めないため。`~/Documents`・`~/Desktop`・`~/Downloads` の下からの登録は、理由を出して断ります）。
+先に `npm ci` を実行し、上の「使い方」の 1〜3 を済ませておきます。
+
+```
+bash scripts/launchd/daily.sh register [HH:MM] [--state-dir <絶対パス>]   # 登録（時刻の既定は 08:00。もう一度打つと置き換わる）
+bash scripts/launchd/daily.sh try [--no-wait]                             # いますぐ 1 回、自動の実行と同じ仕組みで実行する
+bash scripts/launchd/daily.sh unregister                                  # 解除（記録は消さない）
+```
+
+- 登録は、そのときのシェルで見つかる `node`（版 26 以上）と `claude` の絶対パスと、通知済みの記録の置き場を plist
+  （`~/Library/LaunchAgents/local.x-dev-rss.daily.plist`）に書きます。リポジトリを動かしたときや、`node`・`claude` の置き場が変わったときは、登録し直します。
+- 登録の直後には実行しません。起動の時刻に Mac がスリープしていたときは、復帰したときに 1 回だけ実行します。電源オフ中とログアウト中は実行しません。
+- 登録すると、macOS が「バックグラウンド項目が追加されました」の通知を出すことがあります。「システム設定」の「一般」の「ログイン項目と機能拡張」で、
+  バックグラウンドでの実行を許可したままにします。
+- 実行の記録は `~/Library/Logs/x-dev-rss/run.log` に書き足され、消えません。1 回の実行は `=== 開始 <日時> 実行 <識別子> ===` の行、アプリの出力、
+  `=== 終了 <日時> 終了コード <数> 実行 <識別子> ===` の行の順です。Slack の通知が来なかった日は、この記録で原因を確かめます。終わりの行の無い開始の行は、
+  実行が途中で止められたことを示します。その日の開始の行が無ければ、その日は実行していません（電源オフ・ログアウトなど）。
+- `try` は、実行が終わるまで待ってから、その実行の記録の行を出します。前から動いていた実行に合流したときは、その旨を出して終了コード 3 で終わります。
+
 設計は [ARCHITECTURE.md](ARCHITECTURE.md)、仕様は [docs/product-specs/x-post-to-slack.md](docs/product-specs/x-post-to-slack.md) と
-[docs/product-specs/x-post-japanese.md](docs/product-specs/x-post-japanese.md) にあります。
+[docs/product-specs/x-post-japanese.md](docs/product-specs/x-post-japanese.md) と
+[docs/product-specs/daily-auto-run.md](docs/product-specs/daily-auto-run.md) にあります。

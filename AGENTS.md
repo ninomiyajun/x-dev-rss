@@ -13,7 +13,8 @@
 
 X の @AnthropicAI のポストを 1 日 1 回取得し、Slack の決まった 1 つのチャンネルへ通知するコマンドラインのアプリ。
 サーバーではなく、1 回動いて終わる。使うのはリポジトリの所有者 1 人で、所有者の Mac で日次に自動で実行し
-（launchd で起動する予定。設定はまだ作っていない）、結果を Slack で読む。リポジトリは GitHub で公開している。
+（launchd の LaunchAgent が毎日起動する。登録は `scripts/launchd/daily.sh register`。ADR 0005）、結果を Slack で読む。
+リポジトリは GitHub で公開している。
 
 ## コードから推測できない決定
 
@@ -33,6 +34,8 @@ X の @AnthropicAI のポストを 1 日 1 回取得し、Slack の決まった 
   `docs/product-specs/x-post-to-slack.md`、層の分け方は `ARCHITECTURE.md`（ADR 0002）で決めた。
 - 対象のアカウントは `config/accounts.json` に書く。通知済みの記録はリポジトリの外の `~/.local/state/x-dev-rss/`
   （`XDG_STATE_HOME` が絶対パスならその下。ADR 0003）に置く。
+- `launchctl` を使う操作（登録・解除・試しの実行）は、所有者が会話の入力欄で、本番の clone の絶対パスの形
+  （`! bash ~/src/x-dev-rss/scripts/launchd/daily.sh <下位のコマンド>`）で実行する。エージェントは `launchctl` を実行しない（ADR 0005）。
 
 ## 秘匿値と個人情報（必須）
 
@@ -55,6 +58,7 @@ X の @AnthropicAI のポストを 1 日 1 回取得し、Slack の決まった 
 | lint | `npm run lint` |
 | 型 | `npm run typecheck` |
 | 試験 | `npm run test` |
+| 毎日の起動のスクリプトの試験（偽物の `launchctl` を使う） | `npm run test:launchd` |
 | 文書（必須のファイル、CLAUDE.md、地図、リンク、目録、行数、ARCHITECTURE.md に書いたパス、計画の必須の節、受け入れ確認の記録、製品の仕様の目録と状態、古い計画、検査の由来の記録、写しの中身） | `bash scripts/harness/check-docs.sh` |
 | 文書の検査の試験（`check-docs.sh` の検査と設定、追加の検査の口の試験） | `bash scripts/harness/check-docs.test.sh` |
 | 早期通知と定期の走査の試験 | `bash scripts/harness/notify.test.sh` と `bash scripts/harness/drift-scan.test.sh` |
@@ -84,6 +88,7 @@ X の @AnthropicAI のポストを 1 日 1 回取得し、Slack の決まった 
 | 検査 | `scripts/harness/` | 検査を足すか変えるとき（本体は写しなので手で変えない。専用の検査は同じ置き場の checks.d に置く） |
 | 検査（CI の設定） | `.github/workflows/` | CI の検査を足すか変えるとき |
 | モジュールのひな形 | `templates/module/` | 新しいモジュールを足すとき |
+| 毎日の起動のスクリプト | `scripts/launchd/` | 毎日の起動（登録・解除・試しの実行、launchd が起動する包み）を変えるとき |
 | 検査（定期の走査） | `.github/workflows/drift-scan.yml` | 定期の走査（`scripts/harness/drift-scan.sh`）を変えるとき。段の読み取りは `scripts/harness/stack-adapter.sh` |
 
 ## 落とし穴
