@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.ts\"",
-    "check": "npm run lint && npm run typecheck && npm run test"
+    "test:launchd": "bash scripts/launchd/daily.test.sh",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run test:launchd"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

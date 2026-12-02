@@ -116,3 +116,4 @@
 |---|---|---|---|
 | XPOST | [x-post-to-slack.md](x-post-to-slack.md) | X のポストを取得し、まだ通知していないものを Slack へ投稿する | approved |
 | XPJA | [x-post-japanese.md](x-post-japanese.md) | Slack へ通知するポストの本文を日本語に訳す | approved |
+| DAILY | [daily-auto-run.md](daily-auto-run.md) | 毎日決まった時刻に、所有者の Mac で自動に実行する | approved |
