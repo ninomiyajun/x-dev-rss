@@ -68,4 +68,4 @@ X のアカウントのポストを毎日 1 回取得し、Slack の決まった
 |---|---|---|---|---|
 | F-1 | X のポストを取得し、まだ通知していないものを Slack へ投稿する（手で実行） | 済 | `基準: XPOST-*; 環境: 所有者の Mac で手で実行` | docs/exec-plans/completed/2026-11-10-x-post-to-slack.md; docs/exec-plans/completed/2026-11-10-x-post-to-slack.acceptance.md; 利用者の決定: agent-rules の会話（2026-11-11、F-1〜F-3 の 3 行の文面を承認した発言） |
 | F-2 | 通知するポストを日本語に訳す | 済 | `基準: XPJA-*; 環境: 所有者の Mac で手で実行` | docs/exec-plans/completed/2026-11-10-x-post-japanese.md; docs/exec-plans/completed/2026-11-10-x-post-japanese.acceptance.md; 利用者の決定: agent-rules の会話（2026-11-11、F-1〜F-3 の 3 行の文面を承認した発言） |
-| F-3 | 1 日 1 回の自動実行 | 残り | `基準: -; 環境: 所有者の Mac の launchd の日次の起動; 確かめること: 手で実行せずに、日次の起動で通知が Slack に届いたことを所有者が確かめた` | docs/product-specs/x-post-to-slack.md の「この機能で作らないもの」; docs/exec-plans/tech-debt-tracker.md の TD-2; 利用者の決定: agent-rules の会話（2026-11-11、F-1〜F-3 の 3 行の文面を承認した発言） |
+| F-3 | 1 日 1 回の自動実行 | 残り | `基準: -; 環境: 所有者の Mac の launchd の日次の起動; 確かめること: 手で実行せずに、日次の起動で通知が Slack に届いたことを所有者が確かめた` | docs/product-specs/x-post-to-slack.md の「この機能で作らないもの」; 利用者の決定: agent-rules の会話（2026-11-11、F-1〜F-3 の 3 行の文面を承認した発言） |
