@@ -6,11 +6,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "./run.ts";
 import { inspect } from "./inspect.ts";
-import { containsSecret, fakePost, fetched, harness, FAKE_SECRETS, TARGET_USER_ID } from "./fakes.ts";
+import {
+  containsSecret,
+  fakePost,
+  FETCH_FAILURE_KINDS,
+  fetched,
+  fetchFailed,
+  gapsBetweenAccounts,
+  harness,
+  FAKE_SECRETS,
+  sleepsAfterLastFetch,
+  sleepsBeforeFirstFetch,
+  TARGET_USER_ID,
+  traceFetchesAndSleeps,
+} from "./fakes.ts";
 import type { Harness } from "./fakes.ts";
 import type { FetchResult } from "./ports.ts";
-import { RETRY_DELAYS_MS } from "./retry.ts";
+import { FETCH_INTERVAL_MS, INTERRUPTED_CODE, POST_INTERVAL_MS, RETRY_DELAYS_MS } from "./retry.ts";
 import { TRANSLATE_RETRY_DELAY_MS } from "./translate.ts";
+import { fetchFailureMessage } from "../domain/message.ts";
+import type { PostFacts } from "../domain/post.ts";
 import { createRecordFile, RECORD_FILE_NAME } from "../adapters/record-file.ts";
 import { createLockFile } from "../adapters/lock-file.ts";
 
@@ -360,6 +375,28 @@ test("V6: 投稿の口の 2 回目以降の呼び出しの前に 1.1 秒以上�
   assert.equal(callTimes.length, 5); // ポスト 3 通、漏れのおそれ、取得の失敗
   for (let i = 1; i < callTimes.length; i++) assert.ok((callTimes[i] ?? 0) - (callTimes[i - 1] ?? 0) >= 1100);
   assert.ok(h.time.sleeps.every((ms) => ms >= 1100));
+});
+
+test("V6: 前の投稿からの経過が小数のミリ秒なら、投稿の間の残りの待ちを整数に切り上げて渡す（タイマーは小数を切り捨てるため）", async () => {
+  const wholeMs = 300;
+  // 小数の部分は 2 進数で正確に表せ、切り上げ（800）と、四捨五入・切り捨て（799）を見分けられる値にする
+  const fractionMs = 0.75;
+  const en = "We're releasing a new model today.";
+  const h = harness({ record: { AnthropicAI: ["1"] }, fetch: { AnthropicAI: fetched([fakePost(3, { text: en }), fakePost(2, { text: en })]) } });
+  h.translator.set(en, { ok: true, text: "本日、新しいモデルを公開します。" });
+  // 訳に 300.75 ミリ秒かかる。2 通目の前の経過は 300.75 ミリ秒で、残りは 799.25 ミリ秒
+  h.translator.onCall = () => {
+    h.time.current += wholeMs + fractionMs;
+  };
+  const callTimes: number[] = [];
+  h.poster.fail = () => {
+    callTimes.push(h.time.now());
+    return undefined;
+  };
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(h.time.sleeps, [POST_INTERVAL_MS - wholeMs]);
+  assert.equal(callTimes.length, 2);
+  assert.ok((callTimes[1] ?? 0) - (callTimes[0] ?? 0) >= POST_INTERVAL_MS);
 });
 
 test("XPOST-10: 各場面で、出力と投稿に架空の秘匿値が含まれない（記録のファイルにも）", async () => {
@@ -825,4 +862,213 @@ test("D14: X の取得の再試行の待ちの間に印が立つと、次の取�
   assert.deepEqual(h.fetcher.calls, ["AnthropicAI"]);
   assert.deepEqual(h.poster.attempts, []);
   assert.deepEqual(h.lines, []);
+});
+
+// ---- 計画 2026-12-03-add-x-accounts の V2（12 件のアカウント）と V9（アカウントの取得の間の待ち。ADR 0006） ----
+
+/** 試験の 12 件のアカウント。先頭は記録のある AnthropicAI で、ほかは架空の名前（設定の名前は書き写さない。D12）。 */
+const TWELVE = ["AnthropicAI", ...Array.from({ length: 11 }, (_, i) => `Account${i + 2}`)];
+
+/** n 番目（2〜12）のアカウントの偽物の取得。新しい順に、リポスト・返信・通常のポスト 3 件で、ID は n × 100 + 5〜1。 */
+function ownPostsWithReplyAndRepost(account: string, n: number): FetchResult {
+  const post = (k: number, extra: Partial<PostFacts> = {}) => fakePost(n * 100 + k, { url: `https://x.com/${account}/status/${n * 100 + k}`, ...extra });
+  return fetched([post(5, { isRetweet: true }), post(4, { isReply: true }), post(3), post(2), post(1)]);
+}
+
+test("V2（12 件）: 1 回目は 12 通を設定の順に投稿し、2 回目は 12 件の名前を並べた 1 通、1 件の取得がやり直しても失敗する 3 回目は失敗の知らせの 1 通だけ", async () => {
+  const fetch: Record<string, FetchResult> = { AnthropicAI: fetched([fakePost(2), fakePost(1)]) };
+  TWELVE.slice(1).forEach((account, i) => (fetch[account] = ownPostsWithReplyAndRepost(account, i + 2)));
+  const h = harness({ accounts: TWELVE, record: { AnthropicAI: ["1"] }, fetch });
+  const callTimes: number[] = [];
+  h.poster.fail = () => {
+    callTimes.push(h.time.now());
+    return undefined;
+  };
+
+  // 1 回目: 記録のある AnthropicAI は記録に無い 1 件、記録の無い 11 件はそれぞれ最も新しい通常のポスト 1 件（XPOST-4・XPOST-17）
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(postedIds(h), ["2", ...TWELVE.slice(1).map((_, i) => String((i + 2) * 100 + 3))]);
+  assert.deepEqual(
+    h.poster.received.map((t) => t.split("\n")[0]),
+    TWELVE.map((a) => `@${a}`),
+  );
+  assert.equal(callTimes.length, 12);
+  for (let i = 1; i < callTimes.length; i++) assert.ok((callTimes[i] ?? 0) - (callTimes[i - 1] ?? 0) >= POST_INTERVAL_MS);
+  assert.equal(h.record.accounts?.size, 12);
+  assert.deepEqual(h.record.ids("AnthropicAI"), ["1", "2"]);
+  TWELVE.slice(1).forEach((account, i) => assert.deepEqual(h.record.ids(account), [1, 2, 3, 4, 5].map((k) => String((i + 2) * 100 + k)), account));
+  assert.deepEqual(h.lines, ["通知した件数: 12"]);
+
+  // 2 回目: ポストの通は無く、12 件の名前を並べた「新しいポストはありません」の 1 通だけ（XPOST-3）
+  h.poster.received = [];
+  h.lines.length = 0;
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(h.poster.received, [`新しいポストはありません（確かめたアカウント: ${TWELVE.map((a) => `@${a}`).join("、")}）`]);
+  assert.deepEqual(h.lines, ["通知した件数: 0"]);
+
+  // 3 回目: 11 件のうち 1 件の取得がやり直しても失敗する。失敗の知らせの 1 通だけで、記録は変わらない（XPOST-18・XPOST-23）
+  const failing = "Account7";
+  h.fetcher.set(failing, fetchFailed("temporary"));
+  const recordBefore = TWELVE.map((a) => h.record.ids(a));
+  const writesBefore = h.record.writes.length;
+  const callsBefore = h.fetcher.calls.length;
+  h.poster.received = [];
+  h.lines.length = 0;
+  assert.notEqual(await run(h.deps), 0);
+  assert.deepEqual(h.poster.received, [`X からの取得に失敗しました\n@${failing}: 通信に失敗しました`]);
+  assert.deepEqual(
+    TWELVE.map((a) => h.record.ids(a)),
+    recordBefore,
+  );
+  assert.equal(h.record.writes.length, writesBefore);
+  // 失敗したアカウントは 3 回（やり直し 2 回）、ほかの 11 件は 1 回ずつ取得した
+  const calls = h.fetcher.calls.slice(callsBefore);
+  assert.equal(calls.filter((a) => a === failing).length, 3);
+  assert.equal(calls.length, 14);
+});
+
+const ABC = ["A", "B", "C"];
+/** 1 回の取得にかかる偽物の時間。取得の終わりから数えているか（始まりからではないか）を見分けるため、0 にしない。 */
+const FETCH_MS = 2_500;
+/** 試験の中のほかの待ちの長さ（やり直し・投稿の間隔・訳のやり直し・試験の Retry-After の 7 秒）。待ちの記録を見分けるのに使う。 */
+const OTHER_WAITS_MS = [...RETRY_DELAYS_MS, POST_INTERVAL_MS, TRANSLATE_RETRY_DELAY_MS, 7_000];
+
+/** A・B・C の記録と取得。記録に無いポストは無い（A に postsOfA を渡したときだけ、A に投稿する候補がある）。 */
+function abc(postsOfA?: PostFacts[]): Harness {
+  return harness({
+    accounts: ABC,
+    record: { A: ["0", "1"], B: ["2"], C: ["3"] },
+    fetch: { A: fetched(postsOfA ?? [fakePost(1)]), B: fetched([fakePost(2)]), C: fetched([fakePost(3)]) },
+  });
+}
+
+test("V9（取得の間の待ち）: 待ちの長さは、試験で見分けられるよう、ほかの待ちの長さと重ならない", () => {
+  for (const other of OTHER_WAITS_MS) assert.notEqual(FETCH_INTERVAL_MS, other);
+});
+
+test("V9（取得の間の待ち）: 通常の実行 (1) 取得の後に時刻が進まなければ、1 件目の前には待たず、前の取得の終わりから待ちの長さだけ待ち、最後の取得の後には待たない", async () => {
+  const h = abc();
+  const trace = traceFetchesAndSleeps(h, FETCH_MS);
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(h.fetcher.calls, ABC);
+  assert.deepEqual(sleepsBeforeFirstFetch(trace), []);
+  assert.deepEqual(gapsBetweenAccounts(trace, ABC), [
+    { account: "B", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS },
+    { account: "C", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS },
+  ]);
+  // 最後の取得の後は、「新しいポストはありません」の投稿（この実行の最初の投稿なので待たない）だけ
+  assert.deepEqual(sleepsAfterLastFetch(trace), []);
+  assert.equal(h.poster.attempts.length, 1);
+});
+
+test("V9（取得の間の待ち）: 通常の実行 (2) 訳と投稿で一部の時間が過ぎたら、待ちの長さの残りだけ待つ", async () => {
+  const translateMs = 2_300;
+  const postMs = 400;
+  const rest = FETCH_INTERVAL_MS - translateMs - postMs;
+  assert.ok(rest > 0 && !OTHER_WAITS_MS.includes(rest));
+  const h = abc([enPost(9, EN), fakePost(1)]);
+  h.translator.set(EN, { ok: true, text: JA });
+  h.translator.onCall = () => {
+    h.time.current += translateMs;
+  };
+  h.poster.fail = () => {
+    h.time.current += postMs;
+    return undefined;
+  };
+  const trace = traceFetchesAndSleeps(h, FETCH_MS);
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(postedIds(h), ["9"]);
+  assert.deepEqual(sleepsBeforeFirstFetch(trace), []);
+  assert.deepEqual(gapsBetweenAccounts(trace, ABC), [
+    { account: "B", sleeps: [rest], elapsed: FETCH_INTERVAL_MS },
+    { account: "C", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS },
+  ]);
+  assert.deepEqual(sleepsAfterLastFetch(trace), []);
+});
+
+test("V9（取得の間の待ち）: 通常の実行 (3) 前の取得の終わりから待ちの長さを超えていれば、待たずに次を取得する", async () => {
+  const translateMs = FETCH_INTERVAL_MS + 2_000;
+  const h = abc([enPost(9, EN), fakePost(1)]);
+  h.translator.set(EN, { ok: true, text: JA });
+  h.translator.onCall = () => {
+    h.time.current += translateMs;
+  };
+  const trace = traceFetchesAndSleeps(h, FETCH_MS);
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(postedIds(h), ["9"]);
+  assert.deepEqual(sleepsBeforeFirstFetch(trace), []);
+  assert.deepEqual(gapsBetweenAccounts(trace, ABC), [
+    { account: "B", sleeps: [], elapsed: translateMs },
+    { account: "C", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS },
+  ]);
+  assert.deepEqual(sleepsAfterLastFetch(trace), []);
+});
+
+test("V9（取得の間の待ち）: 通常の実行で、前の取得の終わりからの経過が小数のミリ秒なら、残りの待ちを整数に切り上げて渡す（タイマーは小数を切り捨てるため）", async () => {
+  const wholeMs = 2_300;
+  // 小数の部分は 2 進数で正確に表せ、切り上げ（7700）と、四捨五入・切り捨て（7699）を見分けられる値にする
+  const fractionMs = 0.75;
+  const h = abc([enPost(9, EN), fakePost(1)]);
+  h.translator.set(EN, { ok: true, text: JA });
+  // A の訳に 2300.75 ミリ秒かかる。B の前の残りは 7699.25 ミリ秒で、切り上げると 7700 ミリ秒
+  h.translator.onCall = () => {
+    h.time.current += wholeMs + fractionMs;
+  };
+  const trace = traceFetchesAndSleeps(h, FETCH_MS);
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(gapsBetweenAccounts(trace, ABC), [
+    { account: "B", sleeps: [FETCH_INTERVAL_MS - wholeMs], elapsed: FETCH_INTERVAL_MS + fractionMs },
+    { account: "C", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS },
+  ]);
+});
+
+test("V9（取得の間の待ち）: 通常の実行 (4) 2 件目がやり直しの後に成功したら、最後の試みの終わりから数え、やり直しの前の待ちは変わらない", async () => {
+  const h = abc();
+  h.fetcher.set("B", [fetchFailed("temporary"), fetched([fakePost(2)])]);
+  const trace = traceFetchesAndSleeps(h, FETCH_MS);
+  assert.equal(await run(h.deps), 0);
+  assert.deepEqual(h.fetcher.calls, ["A", "B", "B", "C"]);
+  // B の 1 回目の試みの終わりから 2 回目の試みの始まりまでは、やり直しの待ち（1 回目の長さ）だけ
+  const firstEnd = trace.findIndex((e) => e.kind === "end" && e.account === "B");
+  const secondStart = trace.findLastIndex((e) => e.kind === "start" && e.account === "B");
+  assert.deepEqual(
+    trace.slice(firstEnd + 1, secondStart).flatMap((e) => (e.kind === "sleep" ? [e.ms] : [])),
+    [RETRY_DELAYS_MS[0]],
+  );
+  assert.deepEqual(sleepsBeforeFirstFetch(trace), []);
+  assert.deepEqual(gapsBetweenAccounts(trace, ABC), [
+    { account: "B", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS },
+    { account: "C", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS },
+  ]);
+  assert.deepEqual(sleepsAfterLastFetch(trace), []);
+});
+
+for (const kind of FETCH_FAILURE_KINDS) {
+  test(`V9（取得の間の待ち）: 通常の実行は、2 件目の取得の失敗（${kind}）の後も止めず、前の取得の終わりから待って 3 件目を取得する`, async () => {
+    const h = abc();
+    h.fetcher.set("B", fetchFailed(kind));
+    const trace = traceFetchesAndSleeps(h, FETCH_MS);
+    assert.equal(await run(h.deps), 1);
+    assert.deepEqual(h.fetcher.calls, ["A", ...(kind === "temporary" ? ["B", "B", "B"] : ["B"]), "C"]);
+    assert.deepEqual(gapsBetweenAccounts(trace, ABC).at(-1), { account: "C", sleeps: [FETCH_INTERVAL_MS], elapsed: FETCH_INTERVAL_MS });
+    assert.deepEqual(h.poster.received, [fetchFailureMessage([{ account: "B", kind }])]);
+  });
+}
+
+test("V9（取得の間の待ち）: 通常の実行で、取得の間の待ちの間に終了要求の印が立つと、次のアカウントを取得せず、終了要求の戻り値で戻る", async () => {
+  let flag = false;
+  const h = abc();
+  h.deps.interrupted = () => flag;
+  const sleep = h.deps.sleep;
+  h.deps.sleep = async (ms) => {
+    await sleep(ms);
+    if (ms === FETCH_INTERVAL_MS) flag = true;
+  };
+  assert.equal(await run(h.deps), INTERRUPTED_CODE);
+  assert.deepEqual(h.fetcher.calls, ["A"]);
+  assert.deepEqual(h.time.sleeps, [FETCH_INTERVAL_MS]);
+  assert.deepEqual(h.poster.attempts, []);
+  assert.deepEqual(h.record.writes, []);
+  assert.deepEqual(h.lines, []);
+  assert.equal(h.lock.released, 1);
 });

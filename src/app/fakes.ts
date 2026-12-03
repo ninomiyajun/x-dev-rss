@@ -1,5 +1,6 @@
 // 試験のための偽物の口と架空の秘匿値。試験のファイルだけが読み込む（アプリのコードからは読み込まない）。
 // 架空の値は、16 進数の並びでない、互いに区別できる文字列にしている（ADR 0001 の検出の規則に当たらない形）。
+import type { FetchFailureKind } from "../domain/message.ts";
 import type { PostFacts } from "../domain/post.ts";
 import type { StopReason } from "../domain/select.ts";
 import type {
@@ -61,6 +62,22 @@ export function fakePost(id: string | number, extra: Partial<PostFacts> = {}): P
 
 export function fetched(posts: PostFacts[], stop: StopReason = "exhausted"): FetchResult {
   return { ok: true, targetUserId: TARGET_USER_ID, posts, stop, requests: 2 };
+}
+
+/** 取得の失敗の 6 種類のすべて（種類を足すと、型の検査がここに足すよう求める）。 */
+const ALL_FETCH_FAILURE_KINDS = {
+  "login-rejected": true,
+  "target-unavailable": true,
+  "rate-limited": true,
+  temporary: true,
+  abnormal: true,
+  other: true,
+} as const satisfies Record<FetchFailureKind, true>;
+export const FETCH_FAILURE_KINDS = Object.keys(ALL_FETCH_FAILURE_KINDS) as FetchFailureKind[];
+
+/** 取得の失敗の結果。一時的な失敗（temporary）だけ、やり直してよい失敗にする。 */
+export function fetchFailed(kind: FetchFailureKind, requests = 1): FetchResult {
+  return { ok: false, kind, retryable: kind === "temporary", requests };
 }
 
 /** 取得の口の偽物。アカウントごとに、呼ばれた順に返す結果の並び（最後の結果は繰り返す）。 */
@@ -186,6 +203,65 @@ export class FakeTime {
     this.sleeps.push(ms);
     this.current += ms;
   };
+}
+
+/**
+ * 取得の口の呼び出しの始まりと終わり、待ちの口の呼び出しを、偽物の時刻つきで 1 つの並びに残した記録
+ * （偽物の取得の記録と待ちの記録は別の並びなので、前後の関係を見るときに使う。計画 2026-12-03-add-x-accounts の V9）。
+ */
+export type TraceEvent = { at: number } & ({ kind: "start" | "end"; account: string } | { kind: "sleep"; ms: number });
+
+/**
+ * 取得の口と待ちの口を包み、取得の始まりと終わりと待ちの呼び出しを 1 つの記録に残す。
+ * 取得の口は、呼ばれるたびに fetchMs だけ偽物の時刻を進めてから結果を返す（取得にかかる時間）。
+ * 包むのは h.fetcher と h.deps.sleep なので、h.deps を渡す前に呼ぶ。
+ */
+export function traceFetchesAndSleeps(h: Harness, fetchMs = 0): TraceEvent[] {
+  const trace: TraceEvent[] = [];
+  const inner = h.fetcher.fetchAccount.bind(h.fetcher);
+  h.fetcher.fetchAccount = async (account) => {
+    trace.push({ kind: "start", account, at: h.time.now() });
+    const result = await inner(account);
+    h.time.current += fetchMs;
+    trace.push({ kind: "end", account, at: h.time.now() });
+    return result;
+  };
+  const sleep = h.deps.sleep;
+  h.deps.sleep = async (ms) => {
+    trace.push({ kind: "sleep", ms, at: h.time.now() });
+    await sleep(ms);
+  };
+  return trace;
+}
+
+/** 記録の from 番目から to 番目の手前までの、待ちの呼び出しの長さ。 */
+function sleepsIn(trace: readonly TraceEvent[], from: number, to: number): number[] {
+  return trace.slice(from, to).flatMap((e) => (e.kind === "sleep" ? [e.ms] : []));
+}
+
+/** 最初の取得の始まりより前の、待ちの呼び出しの長さ。 */
+export function sleepsBeforeFirstFetch(trace: readonly TraceEvent[]): number[] {
+  return sleepsIn(trace, 0, trace.findIndex((e) => e.kind === "start"));
+}
+
+/** 最後の取得の終わりより後の、待ちの呼び出しの長さ（取得の間の待ちを、最後のアカウントの後に置いていないかを見る）。 */
+export function sleepsAfterLastFetch(trace: readonly TraceEvent[]): number[] {
+  return sleepsIn(trace, trace.findLastIndex((e) => e.kind === "end") + 1, trace.length);
+}
+
+/**
+ * accounts の 2 件目からについて、前のアカウントの最後の取得の終わりから、そのアカウントの最初の取得の始まりまでの、
+ * 待ちの呼び出しの長さと経過の時間。取得の口を呼ばなかったアカウントがあれば、そこで終える。
+ */
+export function gapsBetweenAccounts(trace: readonly TraceEvent[], accounts: readonly string[]): { account: string; sleeps: number[]; elapsed: number }[] {
+  const gaps: { account: string; sleeps: number[]; elapsed: number }[] = [];
+  for (let i = 1; i < accounts.length; i++) {
+    const end = trace.findLastIndex((e) => e.kind === "end" && e.account === accounts[i - 1]);
+    const start = trace.findIndex((e) => e.kind === "start" && e.account === accounts[i]);
+    if (end < 0 || start < 0) break;
+    gaps.push({ account: accounts[i] as string, sleeps: sleepsIn(trace, end + 1, start), elapsed: (trace[start]?.at ?? 0) - (trace[end]?.at ?? 0) });
+  }
+  return gaps;
 }
 
 const FAKE_BUNDLE = Object.freeze({}) as SecretBundle;

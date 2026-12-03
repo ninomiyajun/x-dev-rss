@@ -24,3 +24,4 @@ ADR を足したら、この表に行を足す（`bash scripts/harness/check-doc
 | 0003 | [通知済みの記録を、XDG の状態の置き場の JSON の 1 ファイルに置く](0003-notified-record.md) | 採用 |
 | 0004 | [翻訳の手段に、手元の Claude Code を画面なしで使う](0004-translate-with-claude-code.md) | 採用 |
 | 0005 | [毎日の起動を、launchd の LaunchAgent と薄い包みのスクリプトで行う](0005-daily-launchd.md) | 採用 |
+| 0006 | [アカウントの取得の間に待ちを入れ、試し取得は要求を続けない種類の失敗で止める](0006-paced-account-fetching.md) | 採用 |

@@ -86,6 +86,10 @@ export interface TranslatePort {
 }
 
 export type Sleep = (ms: number) => Promise<void>;
+/**
+ * 経過の時間を測る単調な時計（ミリ秒）。2 回の読みの差だけに意味があり、壁時計の時刻（日時）としては使わない。
+ * 入口は時刻の補正で戻らない時計（performance.now）を渡す。
+ */
 export type Clock = () => number;
 export type Output = (line: string) => void;
 /** 終了要求を受けた印を読む（D14）。入口が終了要求の処理で立てる。 */
