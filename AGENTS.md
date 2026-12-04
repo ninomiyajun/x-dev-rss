@@ -11,7 +11,7 @@
 
 ## このプロジェクト
 
-X の @AnthropicAI のポストを 1 日 1 回取得し、Slack の決まった 1 つのチャンネルへ通知するコマンドラインのアプリ。
+X の対象のアカウント（`config/accounts.json` に書いたもの）のポストを 1 日 1 回取得し、Slack の決まった 1 つのチャンネルへ通知するコマンドラインのアプリ。
 サーバーではなく、1 回動いて終わる。使うのはリポジトリの所有者 1 人で、所有者の Mac で日次に自動で実行し
 （launchd の LaunchAgent が毎日起動する。登録は `scripts/launchd/daily.sh register`。ADR 0005）、結果を Slack で読む。
 リポジトリは GitHub で公開している。

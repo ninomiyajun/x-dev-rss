@@ -16,12 +16,9 @@ import type { AccountFailure } from "../domain/message.ts";
 import { classifyAll } from "../domain/post.ts";
 import { selectForAccount } from "../domain/select.ts";
 import type { RunDeps } from "./ports.ts";
-import { fetchWithRetry, PacedPoster } from "./retry.ts";
+import { FETCH_INTERRUPTED, fetchWithRetry, INTERRUPTED_CODE, PacedFetcher, PacedPoster } from "./retry.ts";
 import { withSession } from "./session.ts";
 import { bodyFor, newTranslationState } from "./translate.ts";
-
-/** 終了要求で止めたときに本体が返す値。入口が終了コード 130 か 143 で上書きするので意味を持たない（D14）。 */
-const INTERRUPTED_CODE = 0;
 
 /**
  * 1 回の実行。終了コードを返す（取得・設定・記録・投稿の失敗があれば 1、ほかは 0。翻訳の失敗では 1 にしない）。
@@ -32,6 +29,7 @@ export function run(deps: RunDeps): Promise<number> {
   return withSession(deps, async (bundle) => {
     const poster = new PacedPoster(deps.makePoster(bundle), deps.sleep, deps.now, deps.interrupted);
     const fetcher = deps.makeFetcher(bundle);
+    const pacedFetcher = new PacedFetcher(deps.sleep, deps.now, deps.interrupted);
     const translation = newTranslationState();
     let translationFailures = 0;
     /** 翻訳の失敗が 1 件以上あれば、その 1 行を出す（XPJA-3）。 */
@@ -87,7 +85,9 @@ export function run(deps: RunDeps): Promise<number> {
 
     for (const account of config.accounts) {
       if (deps.interrupted()) return INTERRUPTED_CODE;
-      const result = await fetchWithRetry(() => fetcher.fetchAccount(account), deps.sleep, deps.interrupted);
+      // 取得の間の待ちは、やり直しを含む取得の全体の外側に置く（ADR 0006）。
+      const result = await pacedFetcher.fetch(() => fetchWithRetry(() => fetcher.fetchAccount(account), deps.sleep, deps.interrupted));
+      if (result === FETCH_INTERRUPTED) return INTERRUPTED_CODE;
       if (!result.ok) {
         failures.push({ account, kind: result.kind });
         continue;
