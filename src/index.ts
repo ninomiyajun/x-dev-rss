@@ -90,6 +90,7 @@ export type MainOverrides = {
   fetch?: typeof fetch;
   out?: Output;
   sleep?: (ms: number) => Promise<void>;
+  /** 経過を測る単調な時計（既定は performance.now。src/app/ports.ts の Clock）。 */
   now?: () => number;
   /**
    * 取得の口（試験用。指定が無ければ本物の取得の部品を使う）。fetch の差し替えは、本物の取得の部品を通して
@@ -187,7 +188,8 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, over
     out(DEBUG_REMOVED);
   }
   const sleep = overrides.sleep ?? ((ms: number) => delay(ms));
-  const now = overrides.now ?? (() => Date.now());
+  // 経過の時間を測る時計。壁時計（Date.now）は時刻の補正で戻ったり進んだりし、取得と投稿の間隔が狂うので、単調な時計を使う。
+  const now = overrides.now ?? (() => performance.now());
   const interruption = { requested: false };
   try {
     let work: () => Promise<number>;

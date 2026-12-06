@@ -89,6 +89,14 @@ export function fetchFailureLine(failures: readonly AccountFailure[]): string {
   return `X からの取得に失敗しました: ${failures.map((f) => `@${f.account}（${failureText(f.kind)}）`).join("、")}`;
 }
 
+/**
+ * 試し取得（--dry-run）を、取得の失敗で止めたときの出力の 1 行。取得しなかったアカウントの名前を設定の順に並べる（ADR 0006）。
+ * 取得の失敗の行と見分けられるよう、「X からの取得に失敗しました」で始めない。
+ */
+export function dryRunStoppedLine(notFetched: readonly string[]): string {
+  return `取得の失敗のため、X への要求を続けずに止めました（取得しなかったアカウント: ${names(notFetched)}）`;
+}
+
 export function maybeMissedMessage(accounts: readonly string[]): string {
   return `取得した件数より古いポストが通知されずに漏れたおそれがあります: ${names(accounts)}`;
 }

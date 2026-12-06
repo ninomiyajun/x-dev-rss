@@ -1,11 +1,13 @@
 // 試し取得（--dry-run。計画の手順 6・V1）。取得だけを行い、投稿も記録の読み書きもしない。
 // --show-text のときだけ、各ポストの行の次に本文の行を出す（D17）。
-import { CONFIG_UNREADABLE, fetchFailureLine, formatJst, showTextLine } from "../domain/message.ts";
+// アカウントの取得の間は通常の実行と同じ部品で待ち、X への要求を続けない種類の取得の失敗で止める（ADR 0006）。
+import { CONFIG_UNREADABLE, dryRunStoppedLine, fetchFailureLine, formatJst, showTextLine } from "../domain/message.ts";
 import { classifyAll, postedAtOf } from "../domain/post.ts";
 import type { PostKind } from "../domain/post.ts";
 import { rankCounted } from "../domain/select.ts";
 import type { StopReason } from "../domain/select.ts";
-import type { ConfigPort, FetchPort, LockPort, Output, SecretBundle, SecretsPort } from "./ports.ts";
+import type { Clock, ConfigPort, FetchPort, Interrupted, LockPort, Output, SecretBundle, SecretsPort, Sleep } from "./ports.ts";
+import { FETCH_INTERRUPTED, INTERRUPTED_CODE, PacedFetcher, stopsDryRun } from "./retry.ts";
 import { withSession } from "./session.ts";
 
 export type InspectDeps = {
@@ -16,6 +18,11 @@ export type InspectDeps = {
   out: Output;
   /** 各ポストの本文の行も出すか（--show-text。D17）。既定は出さない。 */
   showText?: boolean;
+  /** アカウントの取得の間の待ちと時刻（ADR 0006）。 */
+  sleep: Sleep;
+  now: Clock;
+  /** 終了要求を受けた印（D14）。立っていない間は false。 */
+  interrupted: Interrupted;
 };
 
 const KIND_TEXT: Record<PostKind, string> = {
@@ -32,6 +39,12 @@ const STOP_TEXT: Record<StopReason, string> = {
   limit: "取得: 要求の回数か件数の上限で途中でやめた",
 };
 
+/**
+ * 試し取得。終了コードを返す（取得の失敗か設定の失敗があれば 1、ほかは 0）。取得はやり直さない。
+ * X への要求を続けない種類の取得の失敗（stopsDryRun）を受けたら、残りのアカウントを取得せずに、取得しなかったアカウントの
+ * 名前の 1 行を出して止める（最後のアカウントなら、取得しなかったアカウントが無いので、その 1 行は出さない）。
+ * 終了要求の印が立ったら、次のアカウントを取得せずに戻る。
+ */
 export function inspect(deps: InspectDeps): Promise<number> {
   return withSession(deps, async (bundle) => {
     const config = await deps.config.read();
@@ -40,13 +53,21 @@ export function inspect(deps: InspectDeps): Promise<number> {
       return 1;
     }
     const fetcher = deps.makeFetcher(bundle);
+    const pacedFetcher = new PacedFetcher(deps.sleep, deps.now, deps.interrupted);
     let code = 0;
-    for (const account of config.accounts) {
-      const result = await fetcher.fetchAccount(account);
+    for (const [index, account] of config.accounts.entries()) {
+      if (deps.interrupted()) return INTERRUPTED_CODE;
+      const result = await pacedFetcher.fetch(() => fetcher.fetchAccount(account));
+      if (result === FETCH_INTERRUPTED) return INTERRUPTED_CODE;
       if (!result.ok) {
         deps.out(fetchFailureLine([{ account, kind: result.kind }]));
         deps.out(`X への要求の回数: ${result.requests}`);
         code = 1;
+        if (stopsDryRun(result.kind)) {
+          const notFetched = config.accounts.slice(index + 1);
+          if (notFetched.length > 0) deps.out(dryRunStoppedLine(notFetched));
+          return 1;
+        }
         continue;
       }
       const classified = classifyAll(result.posts, result.targetUserId);

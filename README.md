@@ -1,6 +1,6 @@
 # x-dev-rss
 
-X の公式アカウント @AnthropicAI のポストを取得し、まだ通知していない通常のポストを Slack の Incoming Webhook へ通知する
+`config/accounts.json` に書いた X のアカウントのポストを取得し、まだ通知していない通常のポストを Slack の Incoming Webhook へ通知する
 コマンドラインのアプリです。1 回動いて終わります。Mac の launchd から毎日決まった時刻に起動できます（下の「毎日の自動の実行」）。
 
 ```
@@ -17,7 +17,8 @@ npm run check
    - `X_USERNAME`: 取得用の X のアカウントのユーザー名
    - `X_AUTH_TOKEN`、`X_CT0`: 取得用の X のアカウントの Cookie（`auth_token` と `ct0`）
    - `SLACK_WEBHOOK_URL`: Slack の Incoming Webhook の URL（`https://hooks.slack.com/` で始まるもの）
-3. 対象のアカウントを `config/accounts.json` に書きます（既定は `{"accounts": ["AnthropicAI"]}`）。
+3. 対象のアカウントの名前を `config/accounts.json` の `accounts` に並べて書きます（形は `{"accounts": ["AnthropicAI", "OpenAI"]}`。
+   書いた順に取得します）。リポジトリの設定には、所有者が通知の対象にしているアカウントが入っています。
 4. `node src/index.ts` を実行します。
 
 ```
@@ -27,7 +28,12 @@ node src/index.ts --try-translate [--claude <絶対パス>] < 本文のファイ
 
 - 通知済みの記録は `$XDG_STATE_HOME/x-dev-rss/notified.json`（環境変数が無いか、絶対パスでなければ `~/.local/state/x-dev-rss/notified.json`）に置きます。
   `--state-dir` で置き場を替えられます。
-- `--dry-run` は、X から取得した結果を表示するだけで、Slack へ投稿せず、記録も読み書きしません。
+- 2 つ目からのアカウントの取得の前には、前のアカウントの取得の終わりから 10 秒たつまで待ちます（X への要求が短い間に集中しないようにするため）。
+  このため、1 回の実行は最大で 10 秒 ×（アカウントの数 − 1）だけ延びます。`--dry-run` でも同じだけ待ちます。
+- `--dry-run` は、X から取得した結果を表示するだけで、Slack へ投稿せず、記録も読み書きしません。取得のやり直しはしません。
+  取得の失敗が「対象のアカウントが見つからないか、凍結か非公開です」のほかの種類（ログインの拒否、要求の制限、通信の失敗など）なら、
+  X への要求を続けないよう、残りのアカウントを取得せずに止め、止めたことと取得しなかったアカウントの名前を示す 1 行を出して
+  終了コード 1 で終わります（失敗したのが最後のアカウントなら、この 1 行は出ません）。
 - `--show-text` は `--dry-run` と一緒のときだけ使え、各ポストの行の次に、本文を 1 行の JSON の文字列の形で表示します。
 - `--claude` は `claude` コマンドの絶対パスです（相対パスは使い方の 1 行を出して終了コード 2）。
 - 通知するポストの本文は、日本語に訳して「（機械翻訳）」の印を付けて投稿します。日本語のポストと、訳す文の無いポストは、

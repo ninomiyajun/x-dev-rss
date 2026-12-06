@@ -75,6 +75,14 @@ test("設定: @ を外し、大文字小文字を区別せずに重複を除く"
   });
 });
 
+// 計画 2026-12-03-add-x-accounts の V1（D12）。アカウントの名前を書き写さず、リポジトリの設定のファイルそのものを読む。
+test("V1（リポジトリの設定）: config/accounts.json の名前は、読み込みの検査で 1 件も除かれず、同じ件数・同じ順・同じ綴りで読まれる", async () => {
+  const text = await readFile(fileURLToPath(new URL("../../config/accounts.json", import.meta.url)), "utf8");
+  const file = JSON.parse(text) as { accounts?: unknown };
+  assert.ok(Array.isArray(file.accounts) && file.accounts.length > 0, "設定のファイルの accounts が空でない配列であること");
+  assert.deepEqual(parseAccountsConfig(text), { ok: true, accounts: file.accounts });
+});
+
 test("XPOST-15: 設定が無い・空・読めない・形が違うときは読めない", async () => {
   assert.deepEqual(parseAccountsConfig('{"accounts": []}'), { ok: false });
   assert.deepEqual(parseAccountsConfig("{"), { ok: false });
