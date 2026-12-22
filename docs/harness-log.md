@@ -33,3 +33,4 @@
 | 検査の本体の写し（規約の版 rules-2026.11.10-1） | 規約の版の更新（rules-2026.11.08-1 → rules-2026.11.10-1） | なし | chore/harness-rules-2026.11.10-1 | |
 | 検査の本体の写し（規約の版 rules-2026.11.12-1） | 規約の版の更新（rules-2026.11.10-1 → rules-2026.11.12-1） | なし | docs/product-feature-list | |
 | 検査の本体の写し（規約の版 rules-2026.11.13-1） | 規約の版の更新（rules-2026.11.12-1 → rules-2026.11.13-1） | なし | chore/harness-rules-2026.11.13-1 | |
+| CI `harness-docs` の段 `test-harness` の写しの試験 4 本（`scripts/harness/` の `check-docs`・`notify`・`drift-scan`・`stack-adapter` の `.test.sh`） | 設計で外した検査（指摘によるものではない）。規約の正本と同じ中身の試験なので、利用者が、導入先では流さないことを選んだ | `AGENTS.md` の「検査のコマンド」の「プロジェクト専用の検査の試験」と「写しの試験」の行と、表の後の CI の説明 | PR #1 | ri2/20（正本の受入試験と、写しの更新の道具（`update --apply`）が同じ試験を流すため。写しの中身が変わっていないこと（冒頭の sha256 と合うこと）は `check-docs.sh` の検査 13 が確かめる。`check-docs.test.sh` が最後に流していた `scripts/harness/checks.d/*.test.sh` は、段 `test-checks` で直接流す） |
