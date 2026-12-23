@@ -1,4 +1,4 @@
-# ハーネスの文書の検査とその試験。手元と同じスクリプトを、同じ順で実行する。マージの必須条件にする設定は、
+# ハーネスの文書の検査と、プロジェクト専用の検査の試験。手元と同じスクリプトを、同じ順で実行する。マージの必須条件にする設定は、
 # GitHub のリポジトリの設定（ブランチの保護）で行う。アクションはコミットの SHA で固定し、版の名前をコメントに残す。
 # 言語ごとの lint・型・試験は、このファイルに足さない。それらを流す CI があれば、その CI が受け持つ。無ければ、足すかを利用者が決める。
 name: harness-docs
@@ -27,10 +27,11 @@ jobs:
           fetch-depth: 0
       - name: check-docs（文書の検査）
         run: bash scripts/harness/check-docs.sh
-      # 採用した部品の試験も、この段で流す（部品が、この段の最後に行を足す）
-      - name: test-harness（文書の検査の試験と、早期通知・定期の走査の試験と、部品の試験）
+      # scripts/harness/ の写しの試験（check-docs.test.sh など）は流さない（写しを更新したときに、更新の道具
+      # harness-copies.sh の update --apply が流す）。写しの中身が変わっていないことは、上の check-docs の検査 13 が確かめる
+      - name: test-checks（プロジェクト専用の検査の試験）
         run: |
-          bash scripts/harness/check-docs.test.sh
-          bash scripts/harness/notify.test.sh
-          bash scripts/harness/drift-scan.test.sh
-          bash scripts/harness/stack-adapter.test.sh
+          for t in scripts/harness/checks.d/*.test.sh; do
+            [ -e "$t" ] || continue
+            env -u GITHUB_BASE_REF -u HARNESS_BASE_REF bash "$t"
+          done

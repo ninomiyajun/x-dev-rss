@@ -60,13 +60,12 @@ X の対象のアカウント（`config/accounts.json` に書いたもの）の�
 | 試験 | `npm run test` |
 | 毎日の起動のスクリプトの試験（偽物の `launchctl` を使う） | `npm run test:launchd` |
 | 文書（必須のファイル、CLAUDE.md、地図、リンク、目録、行数、ARCHITECTURE.md に書いたパス、計画の必須の節、受け入れ確認の記録、製品の仕様の目録と状態、古い計画、検査の由来の記録、写しの中身） | `bash scripts/harness/check-docs.sh` |
-| 文書の検査の試験（`check-docs.sh` の検査と設定、追加の検査の口の試験） | `bash scripts/harness/check-docs.test.sh` |
-| 早期通知と定期の走査の試験 | `bash scripts/harness/notify.test.sh` と `bash scripts/harness/drift-scan.test.sh` |
-| 定期の走査の段の読み取りの試験 | `bash scripts/harness/stack-adapter.test.sh` |
+| プロジェクト専用の検査の試験（`scripts/harness/checks.d/` の `*.test.sh`。いまは 1 本も無い） | `bash scripts/harness/checks.d/<名前>.test.sh` |
+| 写しの試験（`scripts/harness/` の直下の `check-docs`・`notify`・`drift-scan`・`stack-adapter` の `.test.sh` 4 本。写しを更新したときに `harness-copies.sh` の `update --apply` が流す。普段は流さない。`scripts/harness/harness.conf`・`docs/PLANS.md`・`docs/product-specs/README.md`・`docs/PRODUCT_SENSE.md` のどれかを変えたときは `check-docs`、`.claude/settings.json` か `.codex/hooks.json` を変えたときは `notify` を手で流す） | `bash scripts/harness/<名前>.test.sh` |
 | 秘匿値（作業ツリーの、コミットする全ファイル） | `bash scripts/harness/check-secrets.sh` |
 | 秘匿値（push する範囲の各コミットの中身） | `bash scripts/harness/check-secrets.sh --commits` |
 
-ハーネスの CI（`.github/workflows/harness-docs.yml`）が流すのは、`check-docs.sh`・`check-docs.test.sh`・`notify.test.sh`・`drift-scan.test.sh` と、部品の試験のうち同じファイルに書いたものだけで、言語の検査は含まない。CI と同じ全部を手元で確かめるときは、言語の検査の全部に加えて、これらも流す。
+ハーネスの CI（`.github/workflows/harness-docs.yml`）が流すのは、`check-docs.sh` と、`scripts/harness/checks.d/` のプロジェクト専用の検査の試験だけで、写しの試験と言語の検査は含まない。CI と同じ全部を手元で確かめるときは、言語の検査の全部に加えて、これらも流す。
 
 リンクの検査が見るのは、インラインのリンクと画像（角括弧の文字の直後に、丸括弧で囲んだ先を続ける形）で、先に空白も
 `)` も含まないものだけである。参照形式のリンク、山括弧で囲んだ先、タイトル付きの先、自動リンク、HTML の a 要素は検査しないので、
