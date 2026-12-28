@@ -26,8 +26,8 @@
 | スクリプト | 責務 |
 |---|---|
 | `scripts/launchd/daily.sh` | 所有者が打つコマンド。登録（`register [HH:MM] [--state-dir <絶対パス>]`。既定は 08:00）・解除（`unregister`）・試しの実行（`try [--no-wait]`）。登録のときに、所有者の環境から `node` と `claude` の絶対パス・記録の置き場を解決し、plist と実行の記録のファイルを用意する。リポジトリが macOS の保護する置き場（`~/Documents`・`~/Desktop`・`~/Downloads`）の下なら登録しない。実行の記録の置き場を決める唯一の場所 |
-| `scripts/launchd/run.sh` | launchd が起動する包み。引数で受け取った実行の記録のファイルへ、始まりの行・アプリの出力・終わりの行を書き足す。終了要求を、下の不変条件の形でアプリへ送り直す。環境変数を読まない |
-| `scripts/launchd/daily.test.sh` | 上の 2 つの試験（`npm run test:launchd`）。本物の `launchctl` の代わりに偽物を使う |
+| `scripts/launchd/run.sh` | launchd が起動する包み。引数で受け取った実行の記録のファイルへ、始まりの行・アプリの出力・終わりの行を書き足す。終了要求を、下の不変条件の形でアプリへ送り直す。0 以外で終わるときに、Mac の通知を 1 回出す。環境変数を読まない |
+| `scripts/launchd/daily.test.sh` | 上の 2 つの試験（`npm run test:launchd`）。本物の `launchctl` と `osascript` の代わりに偽物を使う |
 | 試験用の口 | `run.sh` の `--stop-wait <秒>`（送り直した後に待つ上限。既定は 50）、`daily.sh` が読む環境変数 `X_DEV_RSS_LAUNCHCTL`・`X_DEV_RSS_AGENTS_DIR`・`X_DEV_RSS_LOG_DIR`、`daily.sh` の下位のコマンド `plist`・`state-dir`・`defaults`。本番の plist には書かない |
 
 - plist は `~/Library/LaunchAgents/local.x-dev-rss.daily.plist`。`ProgramArguments` は `/bin/bash`・`run.sh`・`--node`・`--claude`・`--state-dir`・`--log`

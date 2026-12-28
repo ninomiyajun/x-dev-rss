@@ -1,6 +1,6 @@
 #!/bin/bash
 # scripts/launchd/run.sh と scripts/launchd/daily.sh の試験（計画 docs/exec-plans/active/2026-11-11-daily-auto-run.md の V2・DAILY-4・DAILY-6・
-# DAILY-7・DAILY-12・DAILY-13 の自動テストの部分）。本物の launchctl・~/Library の下・秘匿値のファイルに触れない。
+# DAILY-7・DAILY-12・DAILY-13 の自動テストの部分）。本物の launchctl・~/Library の下・秘匿値のファイルに触れず、本物の Mac の通知も出さない。
 # launchctl は呼ばれた引数をファイルへ書く偽物を X_DEV_RSS_LAUNCHCTL で渡し、~/Library の下の代わりに一時ディレクトリを
 # X_DEV_RSS_AGENTS_DIR と X_DEV_RSS_LOG_DIR で渡し、HOME も一時ディレクトリにする。アプリの代わりに偽物の node を --node で渡す。
 # macOS の /bin/bash（3.2）と CI の Linux の bash の両方で動く書き方にする。
@@ -118,7 +118,16 @@ exit 0
 EOF
 cat >"$TMP/bin/osascript" <<'EOF'
 #!/bin/sh
-touch "$(dirname "$0")/osascript-called"
+# 偽物の osascript。呼ばれるたびに osascript-calls へ 1 行足し、最後に受けた引数の全部を osascript-args に、番号を osascript-pid に置く。
+# osascript-mode が fail なら失敗し、hang なら固まる。
+d=$(dirname "$0")
+printf '%s\n' "$@" >"$d/osascript-args"
+echo call >>"$d/osascript-calls"
+echo "$$" >"$d/osascript-pid"
+case "$(cat "$d/osascript-mode" 2>/dev/null)" in
+  fail) exit 1 ;;
+  hang) exec sleep 30 ;;
+esac
 EOF
 cat >"$TMP/fastbin/sleep" <<'EOF'
 #!/bin/sh
@@ -154,6 +163,27 @@ exec "$REAL_MV" "\$@"
 EOF
 chmod 700 "$TMP/bin/launchctl" "$TMP/bin/claude" "$TMP/bin/osascript" "$TMP/fastbin/sleep" "$TMP/oldnode/node"
 chmod 700 "$TMP/mvbin/mv"
+# 失敗の試験で本物の Mac の通知を出さないように、試験の全体で偽物を先に引く。
+export PATH="$TMP/bin:$ORIG_PATH"
+if [ "$(command -v osascript)" != "$TMP/bin/osascript" ]; then
+  echo "偽物の osascript を用意できないため、試験を中止します" >&2
+  exit 1
+fi
+
+reset_notify() {
+  rm -f "$TMP/bin/osascript-calls" "$TMP/bin/osascript-args" "$TMP/bin/osascript-pid" "$TMP/bin/osascript-mode"
+}
+# 偽物の osascript が呼ばれた回数。
+notify_count() {
+  if [ -f "$TMP/bin/osascript-calls" ]; then wc -l <"$TMP/bin/osascript-calls" | tr -d ' '; else echo 0; fi
+}
+# 通知が 1 回だけで、osascript へ渡した引数の全部（表示の命令・本文・題）が決まった形であること。$1: 文に出る終了コード、$2: 説明
+assert_notified() {
+  assert_eq 1 "$(notify_count)" "$2: 通知の回数"
+  assert_eq "$(printf '%s\n' -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv)' -e 'end run' \
+    "毎日の実行が失敗しました（終了コード $1）。記録: ~/Library/Logs/x-dev-rss/run.log" "x-dev-rss")" \
+    "$(cat "$TMP/bin/osascript-args" 2>/dev/null)" "$2: osascript の引数の全部"
+}
 
 H="$TMP/home"
 AGENTS="$H/Library/LaunchAgents"
@@ -231,6 +261,7 @@ make_fake post-fail 'echo "Slack への投稿に失敗しました"; exit 1'
 make_fake secrets-missing 'echo "秘匿値のファイルが無いため止めました"; exit 1'
 make_fake self-kill 'kill -KILL $$'
 L="$TMP/logs7/run.log"
+reset_notify
 run_wrapper "$TMP/fakes/post-fail" "$L"
 assert_eq 1 "$RC" "(1) 終了コード"
 assert_eq "Slack への投稿に失敗しました" "$(sed -n 2p "$L")" "(1) 失敗の行"
@@ -252,7 +283,91 @@ assert_text_has "$(sed -n "$((n + 1))p" "$L")" "=== 開始 " "(4) 開始の行"
 assert_text_has "$(sed -n "$((n + 2))p" "$L")" "node が見つからないか実行できません" "(4) node が無い旨の行"
 assert_text_has "$(sed -n "$((n + 3))p" "$L")" "終了コード 127 実行 " "(4) 終わりの行"
 assert_eq $((n + 3)) "$(wc -l <"$L" | tr -d ' ')" "(4) の後の行数"
-if [ -e "$TMP/bin/osascript-called" ]; then fail "osascript が呼ばれた"; else pass; fi
+assert_eq 4 "$(notify_count)" "4 回の失敗で通知は 1 回ずつ"
+
+begin "失敗の通知: 0 以外で終わると 1 回、成功では 0 回で、文は固定"
+make_fake ok 'echo "通知した件数: 1"; exit 0'
+L="$TMP/logs-notify/run.log"
+reset_notify
+run_wrapper "$TMP/fakes/ok" "$L"
+assert_eq 0 "$RC" "成功の終了コード"
+assert_eq 0 "$(notify_count)" "成功では通知しない"
+run_wrapper "$TMP/fakes/post-fail" "$L"
+assert_notified 1 "アプリの失敗"
+for v in $FAKE_VALUES "$HOME" "$TMP" "Slack への投稿に失敗しました"; do
+  assert_file_lacks "$TMP/bin/osascript-args" "$v" "通知に渡した引数"
+done
+reset_notify
+run_wrapper "$TMP/fakes/no-such-node" "$L"
+assert_notified 127 "node が無い"
+reset_notify
+bash "$RUN" --node "$TMP/fakes/ok" --claude /c --state-dir /s >>"$TMP/all-output" 2>&1
+assert_eq 2 "$?" "--log が無いときの終了コード"
+assert_notified 2 "--log が無い"
+: >"$TMP/plain-file"
+reset_notify
+run_wrapper "$TMP/fakes/ok" "$TMP/plain-file/run.log"
+assert_eq 2 "$RC" "記録のディレクトリを作れないときの終了コード"
+assert_notified 2 "記録のディレクトリを作れない"
+mkdir "$TMP/log-is-dir"
+reset_notify
+run_wrapper "$TMP/fakes/ok" "$TMP/log-is-dir"
+assert_eq 2 "$RC" "記録のファイルを開けないときの終了コード"
+assert_notified 2 "記録のファイルを開けない"
+
+begin "失敗の通知を出せなくても、終了コードと記録は変わらない"
+# $1: 記録のファイル、$2: 説明。記録が、開始の行・アプリの行・終わりの行の 3 行だけであること。
+assert_plain_record() {
+  assert_eq 3 "$(wc -l <"$1" | tr -d ' ')" "$2: 記録の行数"
+  assert_text_has "$(tail -n 1 "$1")" "終了コード 1 実行 " "$2: 終わりの行"
+}
+reset_notify
+echo fail >"$TMP/bin/osascript-mode"
+L="$TMP/logs-notify-fail/run.log"
+run_wrapper "$TMP/fakes/post-fail" "$L"
+assert_eq 1 "$RC" "osascript の失敗: 終了コード"
+assert_eq 1 "$(notify_count)" "osascript の失敗: 呼んだ回数"
+assert_plain_record "$L" "osascript の失敗"
+
+# osascript だけが無い PATH を作る。
+mkdir "$TMP/no-osascript"
+for c in bash basename date dirname mkdir sleep; do
+  ln -s "$(command -v "$c")" "$TMP/no-osascript/$c"
+done
+reset_notify
+L="$TMP/logs-notify-missing/run.log"
+env PATH="$TMP/no-osascript" bash "$RUN" --node "$TMP/fakes/post-fail" --claude /c --state-dir /s --log "$L" >>"$TMP/all-output" 2>&1
+assert_eq 1 "$?" "osascript が無い: 終了コード"
+assert_eq 0 "$(notify_count)" "osascript が無い: 偽物は呼ばれていない"
+assert_plain_record "$L" "osascript が無い"
+
+reset_notify
+echo hang >"$TMP/bin/osascript-mode"
+L="$TMP/logs-notify-hang/run.log"
+started=$SECONDS
+run_wrapper "$TMP/fakes/post-fail" "$L"
+elapsed=$((SECONDS - started))
+assert_eq 1 "$RC" "osascript が固まる: 終了コード"
+assert_eq 1 "$(notify_count)" "osascript が固まる: 呼んだ回数"
+assert_plain_record "$L" "osascript が固まる"
+if [ "$elapsed" -ge 4 ] && [ "$elapsed" -le 9 ]; then pass; else fail "osascript が固まる: 待ちが約 5 秒でない（${elapsed} 秒）"; fi
+if kill -0 "$(cat "$TMP/bin/osascript-pid")" 2>/dev/null; then fail "固まった osascript が残っている"; else pass; fi
+
+# 通知を待つ間に終了要求が届いても、記録と終了コードは決まった後のまま。
+reset_notify
+echo hang >"$TMP/bin/osascript-mode"
+L="$TMP/logs-notify-signal/run.log"
+bash "$RUN" --node "$TMP/fakes/post-fail" --claude /c --state-dir /s --log "$L" >>"$TMP/all-output" 2>&1 &
+notify_wrapper=$!
+for ((i = 0; i < 100; i++)); do
+  [ -s "$TMP/bin/osascript-pid" ] && break
+  sleep 0.1
+done
+kill -s TERM "$notify_wrapper" 2>/dev/null
+wait "$notify_wrapper"
+assert_eq 1 "$?" "通知の間の終了要求: 終了コード"
+assert_plain_record "$L" "通知の間の終了要求"
+reset_notify
 
 begin "DAILY-6 XPOST-10 の各場面の行を記録へ流しても、秘匿値は出ない"
 make_fake scenes 'printf "%s\n" "通知した件数: 1" "新しいポストはありません" "X からの取得に失敗しました: @AnthropicAI（取得の失敗）" "Slack への投稿に失敗しました" "秘匿値のファイルが無いため止めました" "通知済みの記録が読めないため、ポストを投稿しませんでした（記録はそのまま残しています）" "ほかの実行が動いているため、何もせずに終わります"; exit 0'
@@ -366,8 +481,10 @@ EOF
   done
 
   begin "D19 送り直した後、上限の秒数で子が終わらなければ、その旨と終了コード不明の終わりの行を書いて 143"
+  reset_notify
   signal_case TERM ignore timeout --stop-wait 2
   assert_eq 143 "$SIG_RC" "run.sh の終了コード"
+  assert_notified 143 "アプリが終わらない"
   assert_eq "SIGTERM" "$(cat "$SIG_DIR/signals" 2>/dev/null)" "子が受けた信号（1 回だけ）"
   assert_file_has "$SIG_LOG" "=== アプリが 2 秒で終わらなかった ===" "上限を超えた旨の行"
   assert_text_has "$(tail -n 1 "$SIG_LOG")" "終了コード 不明 実行 " "終わりの行"

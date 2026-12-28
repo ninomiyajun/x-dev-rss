@@ -10,6 +10,9 @@
 # 終了要求（D19）: 包みが受けた TERM・INT は同じ信号を、HUP は TERM を、子（アプリ）へ 1 回だけ送り直す。
 # 2 回目以降に受けた信号は送り直さない（アプリは 2 回目の終了要求で待たずに終わるため）。送り直した後は、子の終了を
 # 1 秒ごとに確かめて最大 50 秒待つ（launchd の ExitTimeOut の 60 秒より短く、アプリの後始末の最悪の約 29 秒より長い）。
+#
+# 失敗の通知: 0 以外で終わるときは、どの経路でも、終わりの行を書いた後に Mac の通知を 1 回出す。文は固定で、変わるのは終了コードだけ
+# （アプリの出力・渡された引数・ホームの絶対パスを入れない）。通知を待つのは最大 5 秒で、出せなくても終了コードと記録は変えない。
 
 set -u
 umask 077
@@ -53,6 +56,30 @@ now() {
 end_line() {
   echo "=== 終了 $(now) 終了コード $1 実行 $$ ==="
 }
+
+# $1: この包みの終了コード。EXIT の trap から呼ぶ（trap の中で exit しないので、終了コードは変わらない）。
+notify_failure() {
+  local pid tick
+  if [ "$1" -eq 0 ]; then
+    return 0
+  fi
+  # 終わりの行の後に届いた終了要求で、記録に行を足したり終了コードを変えたりしない。
+  trap '' TERM INT HUP
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv)' -e 'end run' \
+    "毎日の実行が失敗しました（終了コード $1）。記録: ~/Library/Logs/x-dev-rss/run.log" "x-dev-rss" </dev/null >/dev/null 2>&1 &
+  pid=$!
+  # 0.2 秒ごとに 25 回で、最大 5 秒待つ。過ぎたら止める。
+  for ((tick = 0; tick < 25; tick++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  kill -KILL "$pid" 2>/dev/null
+  # 止めた子についての bash の「Killed: 9」の行を、記録へ出さない。
+  wait "$pid" 2>/dev/null
+}
+trap 'notify_failure $?' EXIT
 
 # --log が欠けるか絶対パスでなければ、記録のファイルが決まらないので、標準エラー（plist の StandardErrorPath）へ出す。
 case "$log" in
